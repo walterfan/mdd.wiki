@@ -15,7 +15,7 @@ $ mkdir /etc/node-exporter
 
 ```
 
-* configuration
+* generate certificate file
 
 ```
 openssl req -new -newkey rsa:2048 -days 365 -nodes -x509 -keyout node_exporter.key -out node_exporter.crt -subj "/C=CN/ST=AH/L=HF/O=Home/CN=localhost" -addext "subjectAltName = DNS:localhost"
@@ -37,3 +37,63 @@ tls_server_config:
 basic_auth_users:
   prometheus: <the-output-value-of-htpasswd>
 ```
+
+* change the privilege
+```
+chown -R ${NODE_EXPORTER_USER}:${NODE_EXPORTER_USER} /etc/node-exporter
+```
+
+* create systemd unit file
+
+```
+
+$ cat > /etc/systemd/system/node_exporter.service << EOF
+[Unit]
+Description=Node Exporter
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=500
+StartLimitBurst=5
+[Service]
+User=${NODE_EXPORTER_USER}
+Group=${NODE_EXPORTER_USER}
+Type=simple
+Restart=on-failure
+RestartSec=5s
+ExecStart=${BIN_DIRECTORY}/node_exporter --web.config=/etc/node-exporter/config.yml
+[Install]
+WantedBy=multi-user.target
+EOF
+```
+
+* Reload systemd and start node-exporter
+
+```
+$ systemctl daemon-reload
+$ systemctl enable node_exporter
+$ systemctl restart node_exporter
+```
+
+* make configuration of prometheus
+
+  - Copy the /etc/node-exporter/node_exporter.crt from the node-exporter node to prometheus-node
+  - Change configuration of the /etc/prometheus/prometheus.yml as below
+
+```
+scrape_configs:
+  - job_name: 'node-exporter-tls'
+    scheme: https
+    basic_auth:
+      username: prometheus
+      password: <the-plain-text-password>
+    tls_config:
+      ca_file: node_exporter.crt
+      insecure_skip_verify: true
+    static_configs:
+    - targets: ['node-exporter-ip:9100']
+      labels:
+        instance: friendly-instance-name
+
+```
+
+refer to https://blog.ruanbekker.com/blog/2021/10/10/setup-basic-authentication-on-node-exporter-and-prometheus/
